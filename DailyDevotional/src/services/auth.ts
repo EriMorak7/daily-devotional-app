@@ -20,6 +20,7 @@ import { auth, db } from './firebase';
 import { useAuthStore } from '../store/authStore';
 import { useNotesStore } from '../store/notesStore';
 import { useSettingsStore } from '../store/settingsStore';
+import { syncNotificationSchedules } from './notifications';
 import {
     UserProfile,
     UserProgress,
@@ -314,6 +315,12 @@ export async function completeDevotionalForToday(
     );
 
     await authState.recordLocalCompletion(completion, localNextProgress);
+    void syncNotificationSchedules({
+        devotionalId: devotional.id,
+        devotionalTitle: devotional.title,
+        scriptureReference: devotional.scriptureReference,
+        promptPermissionIfNeeded: false,
+    });
 
     if (isGuest) {
         return { progress: localNextProgress, alreadyCompletedToday: alreadyCompleted };

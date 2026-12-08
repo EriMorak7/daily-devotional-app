@@ -9,11 +9,16 @@ import {
     ActivityIndicator,
 } from 'react-native';
 import * as Speech from 'expo-speech';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-audio';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Typography, Spacing, BorderRadius, TouchTarget } from '../constants/theme';
 import { Devotional } from '../types';
 import { useSettingsStore } from '../store/settingsStore';
+import {
+    getActiveCloudTtsConfig,
+    getOrGenerateCloudTtsUri,
+    pickBestDeviceEnglishVoice,
+} from '../services/tts';
 
 interface AudioPlayerProps {
     devotional: Devotional;
@@ -41,14 +46,30 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
     const colors = darkMode ? Colors.dark : Colors.light;
     const reducedMotion = useSettingsStore((s) => s.reducedMotion);
 
-    const hasRemoteAudio = Boolean(devotional.audioUrl && devotional.audioUrl.trim().length > 0);
-    const player = useAudioPlayer(hasRemoteAudio ? { uri: devotional.audioUrl! } : null);
+    const remoteAudioUri = useMemo(() => {
+        return devotional.audioUrl && devotional.audioUrl.trim().length > 0
+            ? devotional.audioUrl.trim()
+            : null;
+    }, [devotional.audioUrl]);
+
+    const cloudTtsConfig = useMemo(() => getActiveCloudTtsConfig(), []);
+    const [cloudAudioUri, setCloudAudioUri] = useState<string | null>(null);
+    const [cloudVoiceLabel, setCloudVoiceLabel] = useState<string | null>(null);
+    const [isGeneratingCloudTts, setIsGeneratingCloudTts] = useState(false);
+
+    const activeAudioUri = remoteAudioUri || cloudAudioUri;
+    const hasAudioFile = Boolean(activeAudioUri);
+
+    const player = useAudioPlayer(activeAudioUri ? { uri: activeAudioUri } : null);
     const playerStatus = useAudioPlayerStatus(player);
 
-    // Speech (TTS fallback) chunked by paragraph so pause/resume and progress work deterministically
+    // Speech (device fallback) chunked by paragraph when neither audioUrl nor Cloud AI TTS is used
     const speechChunks = useMemo(() => {
         const chunks: { label: string; text: string }[] = [
-            { label: 'Title & Scripture', text: `${devotional.title}. Scripture reading from ${devotional.scriptureReference}. ${devotional.scriptureText}` },
+            {
+                label: 'Title & Scripture',
+                text: `${devotional.title}. Scripture reading from ${devotional.scriptureReference}. ${devotional.scriptureText}`,
+            },
         ];
         const paragraphs = devotional.body
             .split(/\n\s*\n/)
@@ -73,25 +94,72 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
     const [ttsChunkIndex, setTtsChunkIndex] = useState(0);
     const [speed, setSpeed] = useState<SpeedOption>(1);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [bestVoiceId, setBestVoiceId] = useState<string | undefined>(undefined);
 
     const ttsStateRef = useRef<PlaybackState>('idle');
     ttsStateRef.current = ttsState;
     const speedRef = useRef<SpeedOption>(1);
     speedRef.current = speed;
+    const pendingAutoPlayRef = useRef(false);
+
+    // Ensure audio session plays reliably even if phone ringer switch is muted
+    useEffect(() => {
+        void setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    }, []);
+
+    // Pre-select the clearest available English device voice for fallback speech
+    useEffect(() => {
+        let active = true;
+        if (!remoteAudioUri && !cloudTtsConfig) {
+            void pickBestDeviceEnglishVoice().then((voiceId) => {
+                if (active && voiceId) setBestVoiceId(voiceId);
+            });
+        }
+        return () => {
+            active = false;
+        };
+    }, [remoteAudioUri, cloudTtsConfig]);
+
+    // Reset player state when devotional changes or component unmounts
+    useEffect(() => {
+        pendingAutoPlayRef.current = false;
+        setCloudAudioUri(null);
+        setCloudVoiceLabel(null);
+        setIsGeneratingCloudTts(false);
+        setTtsState('idle');
+        setTtsChunkIndex(0);
+        setErrorMessage(null);
+        return () => {
+            Speech.stop();
+        };
+    }, [devotional.id]);
+
+    // Auto-start playback once Cloud AI audio finishes generating and loads into expo-audio
+    useEffect(() => {
+        if (!pendingAutoPlayRef.current || !activeAudioUri) return;
+        pendingAutoPlayRef.current = false;
+        try {
+            player.setPlaybackRate(speedRef.current);
+            player.play();
+        } catch {
+            setErrorMessage('Could not start AI audio playback.');
+        }
+    }, [player, activeAudioUri]);
 
     // Deterministic phase animation for waveform bars
     const waveAnim = useRef(new Animated.Value(0)).current;
 
     const effectiveState: PlaybackState = useMemo(() => {
         if (errorMessage) return 'error';
-        if (hasRemoteAudio) {
+        if (isGeneratingCloudTts) return 'loading';
+        if (hasAudioFile) {
             if (!playerStatus.isLoaded && playerStatus.isBuffering) return 'loading';
             if (playerStatus.playing) return 'playing';
             if (playerStatus.currentTime > 0 && !playerStatus.didJustFinish) return 'paused';
             return 'idle';
         }
         return ttsState;
-    }, [errorMessage, hasRemoteAudio, playerStatus, ttsState]);
+    }, [errorMessage, isGeneratingCloudTts, hasAudioFile, playerStatus, ttsState]);
 
     useEffect(() => {
         if (effectiveState === 'playing' && !reducedMotion) {
@@ -118,13 +186,6 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
         }
     }, [effectiveState, reducedMotion, waveAnim]);
 
-    // Clean up TTS when devotional changes or unmounts
-    useEffect(() => {
-        return () => {
-            Speech.stop();
-        };
-    }, [devotional.id]);
-
     const speakChunk = useCallback(
         (index: number, rate: SpeedOption) => {
             if (index >= speechChunks.length) {
@@ -137,6 +198,9 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
             setErrorMessage(null);
 
             Speech.speak(speechChunks[index].text, {
+                language: 'en-US',
+                voice: bestVoiceId,
+                pitch: 0.98,
                 rate,
                 onDone: () => {
                     if (ttsStateRef.current === 'playing') {
@@ -149,26 +213,51 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
                 },
             });
         },
-        [speechChunks]
+        [speechChunks, bestVoiceId]
     );
 
-    const handlePlayPause = () => {
+    const handlePlayPause = async () => {
         setErrorMessage(null);
+        if (isGeneratingCloudTts) return;
 
-        if (hasRemoteAudio) {
+        // 1. Play/pause loaded remote audioUrl or already-generated Cloud AI MP3
+        if (hasAudioFile) {
             try {
                 if (playerStatus.playing) {
                     player.pause();
                 } else {
+                    if (playerStatus.didJustFinish) {
+                        await player.seekTo(0);
+                    }
+                    player.setPlaybackRate(speedRef.current);
                     player.play();
                 }
             } catch {
-                setErrorMessage('Could not play the devotional audio file.');
+                setErrorMessage('Could not play the devotional audio.');
             }
             return;
         }
 
-        // TTS fallback
+        // 2. Generate natural Cloud AI TTS audio (cached locally via expo-file-system)
+        if (cloudTtsConfig) {
+            setIsGeneratingCloudTts(true);
+            try {
+                const generated = await getOrGenerateCloudTtsUri(devotional);
+                if (generated) {
+                    pendingAutoPlayRef.current = true;
+                    setCloudVoiceLabel(generated.voiceLabel);
+                    setCloudAudioUri(generated.uri);
+                    setIsGeneratingCloudTts(false);
+                    return;
+                }
+            } catch (err) {
+                console.warn('Cloud AI TTS failed, falling back to device speech:', err);
+                setIsGeneratingCloudTts(false);
+            }
+            setIsGeneratingCloudTts(false);
+        }
+
+        // 3. Fallback: enhanced device voice via expo-speech
         if (ttsState === 'playing') {
             ttsStateRef.current = 'paused';
             setTtsState('paused');
@@ -182,7 +271,8 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
 
     const handleStop = () => {
         setErrorMessage(null);
-        if (hasRemoteAudio) {
+        pendingAutoPlayRef.current = false;
+        if (hasAudioFile) {
             try {
                 player.pause();
                 void player.seekTo(0);
@@ -203,7 +293,7 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
         setSpeed(nextSpeed);
         speedRef.current = nextSpeed;
 
-        if (hasRemoteAudio) {
+        if (hasAudioFile) {
             try {
                 player.setPlaybackRate(nextSpeed);
             } catch {
@@ -221,33 +311,47 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
     };
 
     const progressFraction = useMemo(() => {
-        if (hasRemoteAudio) {
+        if (hasAudioFile) {
             if (!playerStatus.duration || playerStatus.duration <= 0) return 0;
             return Math.min(1, Math.max(0, playerStatus.currentTime / playerStatus.duration));
         }
         if (ttsState === 'idle') return 0;
         return Math.min(1, (ttsChunkIndex + 0.5) / Math.max(1, speechChunks.length));
-    }, [hasRemoteAudio, playerStatus.currentTime, playerStatus.duration, ttsState, ttsChunkIndex, speechChunks.length]);
+    }, [hasAudioFile, playerStatus.currentTime, playerStatus.duration, ttsState, ttsChunkIndex, speechChunks.length]);
+
+    const playerTitle = useMemo(() => {
+        if (remoteAudioUri) return 'Audio Devotional';
+        if (cloudAudioUri || cloudTtsConfig) return 'AI Voice Narration';
+        return 'Read Aloud';
+    }, [remoteAudioUri, cloudAudioUri, cloudTtsConfig]);
 
     const statusSubtitle = useMemo(() => {
         if (errorMessage) return errorMessage;
-        if (hasRemoteAudio) {
-            if (effectiveState === 'loading') return 'Loading recorded devotional audio…';
+        if (isGeneratingCloudTts) return 'Generating natural AI voice…';
+        if (hasAudioFile) {
+            if (effectiveState === 'loading') return 'Loading devotional audio…';
             if (playerStatus.duration > 0) {
-                return `${formatDuration(playerStatus.currentTime)} / ${formatDuration(playerStatus.duration)}`;
+                const timeStr = `${formatDuration(playerStatus.currentTime)} / ${formatDuration(playerStatus.duration)}`;
+                return cloudVoiceLabel ? `${cloudVoiceLabel} · ${timeStr}` : timeStr;
             }
-            return 'Recorded devotional audio';
+            return cloudVoiceLabel || 'Recorded devotional audio';
+        }
+        if (cloudTtsConfig) {
+            return `Listen with ${cloudTtsConfig.voiceLabel}`;
         }
         if (ttsState === 'playing' || ttsState === 'paused') {
             return speechChunks[ttsChunkIndex]?.label || 'Reading aloud';
         }
-        return 'Listen aloud';
+        return 'Device voice · Add AI audio in Admin for studio voice';
     }, [
         errorMessage,
-        hasRemoteAudio,
+        isGeneratingCloudTts,
+        hasAudioFile,
         effectiveState,
         playerStatus.currentTime,
         playerStatus.duration,
+        cloudVoiceLabel,
+        cloudTtsConfig,
         ttsState,
         speechChunks,
         ttsChunkIndex,
@@ -269,9 +373,10 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
             <View style={styles.topRow}>
                 {/* Play / Pause Button */}
                 <TouchableOpacity
-                    onPress={handlePlayPause}
+                    onPress={() => void handlePlayPause()}
                     style={[styles.playButton, { backgroundColor: colors.primary }]}
                     activeOpacity={0.85}
+                    disabled={isGeneratingCloudTts}
                     accessibilityRole="button"
                     accessibilityLabel={effectiveState === 'playing' ? 'Pause audio' : 'Play devotional audio'}
                 >
@@ -290,7 +395,7 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
                 <View style={styles.infoColumn}>
                     <View style={styles.titleRow}>
                         <Text style={[styles.titleText, { color: colors.text }]} numberOfLines={1}>
-                            {hasRemoteAudio ? 'Pastor’s Audio Devotional' : 'Read Aloud'}
+                            {playerTitle}
                         </Text>
                         <View style={styles.waveRow}>
                             {WAVE_BASE_HEIGHTS.map((baseH, idx) => {
@@ -328,7 +433,7 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
                 </View>
 
                 {/* Stop button when active */}
-                {effectiveState !== 'idle' && (
+                {effectiveState !== 'idle' && effectiveState !== 'loading' && (
                     <TouchableOpacity
                         onPress={handleStop}
                         style={[styles.secondaryBtn, { backgroundColor: colors.surface }]}

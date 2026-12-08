@@ -25,12 +25,17 @@ import {
 } from '../lib/date';
 import { didMissYesterday } from '../lib/streak';
 import { fetchDevotionalComments, fetchDevotionalCompletionCount } from '../services/community';
-import { syncNotificationSchedules } from '../services/notifications';
+import {
+    checkAndNotifyCommunityActivity,
+    checkAndNotifyNewDevotionals,
+    syncNotificationSchedules,
+} from '../services/notifications';
 import { DevotionalSkeleton, EmptyState, ErrorState } from '../components/StateViews';
 
 export default function HomeScreen({ navigation }: { navigation: any }) {
     const insets = useSafeAreaInsets();
     const {
+        devotionals,
         todayDevotional,
         activeSeries,
         config,
@@ -44,6 +49,7 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
 
     const darkMode = useSettingsStore((s) => s.darkMode);
     const fontSize = useSettingsStore((s) => s.fontSize);
+    const settingsHydrated = useSettingsStore((s) => s.hydrated);
     const { user, completions } = useAuthStore();
     const notes = useNotesStore((s) => s.notes);
 
@@ -63,27 +69,41 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
         void loadDevotionals();
     }, [loadDevotionals]);
 
-    // Prompt for permission if enabled & schedule daily + evening reminders in local timezone
+    // Wait for persisted settings hydration, then schedule daily + evening reminders in local timezone
     useEffect(() => {
+        if (!settingsHydrated) return;
         void syncNotificationSchedules({
+            devotionalId: todayDevotional?.id,
             devotionalTitle: todayDevotional?.title,
             scriptureReference: todayDevotional?.scriptureReference,
             promptPermissionIfNeeded: true,
         });
-    }, [todayDevotional?.id]);
+    }, [settingsHydrated, todayDevotional?.id, todayDevotional?.title, todayDevotional?.scriptureReference]);
 
-    const loadCommunityPreview = useCallback(async (devId: string) => {
-        try {
-            const [comments, count] = await Promise.all([
-                fetchDevotionalComments(devId, 5),
-                fetchDevotionalCompletionCount(devId),
-            ]);
-            setRecentReflections(comments.filter((c) => !c.parentId).slice(0, 3));
-            setChurchCompletionCount(count);
-        } catch {
-            // Non-blocking preview
-        }
-    }, []);
+    // Trigger local alert if a newly published devotional arrives while enabled
+    useEffect(() => {
+        if (!settingsHydrated || isOfflineCache || devotionals.length === 0) return;
+        void checkAndNotifyNewDevotionals(devotionals);
+    }, [settingsHydrated, isOfflineCache, devotionals]);
+
+    const loadCommunityPreview = useCallback(
+        async (devId: string) => {
+            try {
+                const [comments, count] = await Promise.all([
+                    fetchDevotionalComments(devId, 25),
+                    fetchDevotionalCompletionCount(devId),
+                ]);
+                setRecentReflections(comments.filter((c) => !c.parentId).slice(0, 3));
+                setChurchCompletionCount(count);
+                if (todayDevotional && todayDevotional.id === devId) {
+                    void checkAndNotifyCommunityActivity(todayDevotional, comments);
+                }
+            } catch {
+                // Non-blocking preview
+            }
+        },
+        [todayDevotional]
+    );
 
     useEffect(() => {
         if (todayDevotional?.id) {

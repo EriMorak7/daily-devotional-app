@@ -22,7 +22,13 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.erimorak.DailyDevotional"
+      "package": "com.erimorak.DailyDevotional",
+      "permissions": [
+        "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE",
+        "SCHEDULE_EXACT_ALARM"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -35,6 +41,14 @@
     "plugins": [
       "expo-audio",
       "expo-font",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#9E5A3C",
+          "defaultChannel": "daily-devotional"
+        }
+      ],
       "expo-sharing",
       "expo-splash-screen",
       "expo-status-bar"

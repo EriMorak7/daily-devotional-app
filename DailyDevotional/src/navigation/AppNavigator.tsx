@@ -1,11 +1,18 @@
-import React from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
-import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
+import React, { useEffect, useCallback } from 'react';
+import { View, ActivityIndicator, StyleSheet, Platform } from 'react-native';
+import {
+    NavigationContainer,
+    DefaultTheme,
+    DarkTheme,
+    createNavigationContainerRef,
+} from '@react-navigation/native';
+import * as Notifications from 'expo-notifications';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { useSettingsStore } from '../store/settingsStore';
 import { useAuthStore } from '../store/authStore';
+import { useDevotionalStore } from '../store/devotionalStore';
 import { Colors, Typography } from '../constants/theme';
 import { Devotional } from '../types';
 
@@ -38,6 +45,7 @@ export type RootStackParamList = {
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
+export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 function MainTabs() {
     const darkMode = useSettingsStore((s) => s.darkMode);
@@ -119,6 +127,45 @@ export default function AppNavigator() {
     const isInitializing = useAuthStore((s) => s.isInitializing);
     const colors = darkMode ? Colors.dark : Colors.light;
 
+    const handleNotificationResponse = useCallback(
+        (response: Notifications.NotificationResponse | null) => {
+            if (!response || !isAuthenticated || !navigationRef.isReady()) return;
+            const data = response.notification.request.content.data as
+                | { category?: string; devotionalId?: string }
+                | undefined;
+
+            const store = useDevotionalStore.getState();
+            const target =
+                (data?.devotionalId ? store.getDevotionalById(data.devotionalId) : undefined) ||
+                store.todayDevotional;
+
+            if (target) {
+                store.setCurrentDevotional(target);
+                navigationRef.navigate('Devotional', {
+                    devotional: target,
+                    focusCommunity: data?.category === 'replies' || data?.category === 'community',
+                });
+            }
+        },
+        [isAuthenticated]
+    );
+
+    useEffect(() => {
+        if (Platform.OS === 'web' || !isAuthenticated) return;
+
+        void Notifications.getLastNotificationResponseAsync()
+            .then((last) => {
+                if (last) handleNotificationResponse(last);
+            })
+            .catch(() => {});
+
+        const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+            handleNotificationResponse(response);
+        });
+
+        return () => sub.remove();
+    }, [isAuthenticated, handleNotificationResponse]);
+
     if (isInitializing) {
         return (
             <View style={[styles.splashWait, { backgroundColor: colors.background }]}>
@@ -152,7 +199,7 @@ export default function AppNavigator() {
     };
 
     return (
-        <NavigationContainer theme={darkMode ? darkThemeCustom : lightTheme}>
+        <NavigationContainer ref={navigationRef} theme={darkMode ? darkThemeCustom : lightTheme}>
             <Stack.Navigator screenOptions={{ headerShown: false }}>
                 {!isAuthenticated ? (
                     <Stack.Screen

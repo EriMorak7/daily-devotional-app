@@ -22,7 +22,6 @@ import { signOut } from '../services/auth';
 import {
     getNotificationDeviceStatus,
     sendTestNotification,
-    syncNotificationSchedules,
     updateNotificationCategoryPreference,
     updateNotificationReminderTime,
 } from '../services/notifications';
@@ -46,12 +45,14 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
     const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
     const [permGranted, setPermGranted] = useState<boolean>(false);
     const [scheduledCount, setScheduledCount] = useState<number>(0);
+    const [isExpoGoClient, setIsExpoGoClient] = useState<boolean>(false);
     const [sendingTest, setSendingTest] = useState<boolean>(false);
 
     const refreshDeviceNotifStatus = useCallback(async () => {
         const st = await getNotificationDeviceStatus();
         setPermGranted(st.permissionGranted);
         setScheduledCount(st.scheduledCount);
+        setIsExpoGoClient(st.expoGo);
     }, []);
 
     useEffect(() => {
@@ -433,7 +434,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
                                     ]}
                                 >
                                     {permGranted
-                                        ? `Active on this phone · ${scheduledCount} scheduled`
+                                        ? `Active on this phone · ${scheduledCount} scheduled${isExpoGoClient ? ' (Expo Go local)' : ''}`
                                         : 'Permission needed on this phone'}
                                 </Text>
                             </View>

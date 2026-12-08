@@ -25,6 +25,14 @@ import type {
     DevotionalSeries,
     DevotionalStatus,
 } from '../types';
+import {
+    generateDevotionalAiAudioFile,
+    loadAdminTtsSettings,
+    saveAdminTtsSettings,
+    OPENAI_VOICES,
+    type AdminTtsProvider,
+    type AdminTtsSettings,
+} from '../services/cloudTts';
 
 const PAGE_SIZE = 15;
 
@@ -66,6 +74,9 @@ export default function Devotionals() {
     const [form, setForm] = useState<Omit<DevotionalEntry, 'id'>>(EMPTY_FORM);
     const [tagInput, setTagInput] = useState('');
     const [uploadingMedia, setUploadingMedia] = useState<'cover' | 'audio' | null>(null);
+    const [ttsSettings, setTtsSettings] = useState<AdminTtsSettings>(() => loadAdminTtsSettings());
+    const [showAiVoicePanel, setShowAiVoicePanel] = useState(false);
+    const [generatingAiAudio, setGeneratingAiAudio] = useState(false);
 
     const [previewEntry, setPreviewEntry] = useState<DevotionalEntry | null>(null);
     const [scheduleTarget, setScheduleTarget] = useState<DevotionalEntry | null>(null);
@@ -397,6 +408,22 @@ export default function Devotionals() {
             showToast('Upload failed — you can also paste a direct media URL.');
         } finally {
             setUploadingMedia(null);
+        }
+    };
+
+    const handleGenerateAiAudio = async () => {
+        saveAdminTtsSettings(ttsSettings);
+        setGeneratingAiAudio(true);
+        try {
+            const mp3File = await generateDevotionalAiAudioFile(form, ttsSettings);
+            await handleMediaUpload(mp3File, 'audio');
+            setShowAiVoicePanel(false);
+            showToast('AI narration generated and uploaded!');
+        } catch (err) {
+            console.error('AI TTS generation failed:', err);
+            showToast(err instanceof Error ? err.message : 'AI audio generation failed.');
+        } finally {
+            setGeneratingAiAudio(false);
         }
     };
 
@@ -907,7 +934,7 @@ export default function Devotionals() {
 
                         <div className="form-row">
                             <div className="form-group">
-                                <label>Audio URL (MP3/M4A) or Upload File</label>
+                                <label>Audio URL (MP3/M4A), Upload File, or Generate AI Voice</label>
                                 <input
                                     className="form-control"
                                     value={form.audioUrl || ''}
@@ -916,16 +943,124 @@ export default function Devotionals() {
                                     }
                                     placeholder="https://.../devotional-day-1.mp3"
                                 />
-                                <input
-                                    type="file"
-                                    accept="audio/*"
-                                    style={{ marginTop: 6, fontSize: 12 }}
-                                    disabled={uploadingMedia !== null}
-                                    onChange={(e) => {
-                                        const file = e.target.files?.[0];
-                                        if (file) void handleMediaUpload(file, 'audio');
-                                    }}
-                                />
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+                                    <input
+                                        type="file"
+                                        accept="audio/*"
+                                        style={{ fontSize: 12, maxWidth: 210 }}
+                                        disabled={uploadingMedia !== null || generatingAiAudio}
+                                        onChange={(e) => {
+                                            const file = e.target.files?.[0];
+                                            if (file) void handleMediaUpload(file, 'audio');
+                                        }}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary"
+                                        style={{ padding: '4px 10px', fontSize: 12 }}
+                                        onClick={() => setShowAiVoicePanel((v) => !v)}
+                                    >
+                                        {showAiVoicePanel ? 'Hide AI Voice' : 'Generate AI Voice'}
+                                    </button>
+                                </div>
+                                {form.audioUrl && (
+                                    <audio
+                                        controls
+                                        src={form.audioUrl}
+                                        style={{ width: '100%', marginTop: 8, height: 34 }}
+                                    />
+                                )}
+                                {showAiVoicePanel && (
+                                    <div
+                                        style={{
+                                            marginTop: 10,
+                                            padding: 12,
+                                            borderRadius: 8,
+                                            border: '1px solid var(--border, #e5ddd3)',
+                                            background: 'var(--bg-soft, #faf7f2)',
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            gap: 8,
+                                        }}
+                                    >
+                                        <div style={{ fontSize: 12, fontWeight: 600 }}>
+                                            Cloud AI Voice Generator (saved to browser only)
+                                        </div>
+                                        <select
+                                            className="form-control"
+                                            value={ttsSettings.provider}
+                                            onChange={(e) => {
+                                                const provider = e.target.value as AdminTtsProvider;
+                                                const defaultVoice =
+                                                    provider === 'openai'
+                                                        ? 'sage'
+                                                        : provider === 'elevenlabs'
+                                                            ? 'JBFqnCBsd6RMkjVDRZzb'
+                                                            : 'en-US-Neural2-J';
+                                                const next = { ...ttsSettings, provider, voice: defaultVoice };
+                                                setTtsSettings(next);
+                                                saveAdminTtsSettings(next);
+                                            }}
+                                        >
+                                            <option value="openai">OpenAI TTS (gpt-4o-mini-tts)</option>
+                                            <option value="elevenlabs">ElevenLabs TTS</option>
+                                            <option value="google">Google Cloud Neural2 TTS</option>
+                                        </select>
+                                        <input
+                                            type="password"
+                                            className="form-control"
+                                            value={ttsSettings.apiKey}
+                                            onChange={(e) => {
+                                                const next = { ...ttsSettings, apiKey: e.target.value };
+                                                setTtsSettings(next);
+                                                saveAdminTtsSettings(next);
+                                            }}
+                                            placeholder={`Paste ${ttsSettings.provider.toUpperCase()} API key`}
+                                        />
+                                        {ttsSettings.provider === 'openai' ? (
+                                            <select
+                                                className="form-control"
+                                                value={ttsSettings.voice}
+                                                onChange={(e) => {
+                                                    const next = { ...ttsSettings, voice: e.target.value };
+                                                    setTtsSettings(next);
+                                                    saveAdminTtsSettings(next);
+                                                }}
+                                            >
+                                                {OPENAI_VOICES.map((v) => (
+                                                    <option key={v.id} value={v.id}>
+                                                        {v.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        ) : (
+                                            <input
+                                                className="form-control"
+                                                value={ttsSettings.voice}
+                                                onChange={(e) => {
+                                                    const next = { ...ttsSettings, voice: e.target.value };
+                                                    setTtsSettings(next);
+                                                    saveAdminTtsSettings(next);
+                                                }}
+                                                placeholder={
+                                                    ttsSettings.provider === 'elevenlabs'
+                                                        ? 'Voice ID (e.g. JBFqnCBsd6RMkjVDRZzb)'
+                                                        : 'Voice Name (e.g. en-US-Neural2-J)'
+                                                }
+                                            />
+                                        )}
+                                        <button
+                                            type="button"
+                                            className="btn btn-primary"
+                                            disabled={generatingAiAudio || uploadingMedia !== null}
+                                            onClick={() => void handleGenerateAiAudio()}
+                                        >
+                                            {generatingAiAudio
+                                                ? 'Generating & Uploading MP3…'
+                                                : 'Generate & Upload AI Narration'}
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                             <div className="form-group">
                                 <label>Cover Image URL or Upload Image</label>

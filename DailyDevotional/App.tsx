@@ -20,6 +20,7 @@ import AppNavigator from './src/navigation/AppNavigator';
 import { Colors } from './src/constants/theme';
 import { useSettingsStore } from './src/store/settingsStore';
 import { setupAuthListener } from './src/services/auth';
+import { initializeNotifications } from './src/services/notifications';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -42,6 +43,7 @@ export default function App() {
 
     useEffect(() => {
         void hydrateSettings();
+        void initializeNotifications();
         const unsubscribeAuth = setupAuthListener();
 
         AccessibilityInfo.isReduceMotionEnabled()
