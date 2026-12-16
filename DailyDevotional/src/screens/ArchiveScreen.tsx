@@ -17,6 +17,7 @@ import { Colors, Typography, Spacing, BorderRadius, TouchTarget, GlossyShadows }
 import { Devotional, scaleFont } from '../types';
 import { formatShortDate, getMonthKeyAndLabel } from '../lib/date';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
+import { getFloatingTabBarBottomPadding } from '../components/WhatsAppTabBar';
 
 type BrowseMode = 'month' | 'series' | 'date';
 
@@ -82,20 +83,31 @@ export default function ArchiveScreen({ navigation }: { navigation: any }) {
         }
 
         if (browseMode === 'series') {
-            const groups = new Map<string, Devotional[]>();
+            const groups = new Map<string, { title: string; items: Devotional[]; latestDate: string }>();
             filteredDevotionals.forEach((d) => {
                 const label =
                     (d.seriesId && seriesTitleById.get(d.seriesId)) || 'Daily Walk Series';
-                if (!groups.has(label)) groups.set(label, []);
-                groups.get(label)!.push(d);
+                const existing = groups.get(label);
+                if (!existing) {
+                    groups.set(label, { title: label, items: [d], latestDate: d.date });
+                } else {
+                    existing.items.push(d);
+                    if (d.date > existing.latestDate) existing.latestDate = d.date;
+                }
             });
-            return Array.from(groups.entries()).map(([title, data]) => ({
-                title,
-                data: data.sort((a, b) => a.dayNumber - b.dayNumber),
-            }));
+            return Array.from(groups.values())
+                .sort((a, b) => b.latestDate.localeCompare(a.latestDate))
+                .map((group) => ({
+                    title: group.title,
+                    // Inside a series, order chronologically (Day 1 -> Day 2 -> Day 3...)
+                    data: [...group.items].sort((a, b) => {
+                        if (a.date !== b.date) return a.date.localeCompare(b.date);
+                        return a.dayNumber - b.dayNumber;
+                    }),
+                }));
         }
 
-        // Default: group by Month
+        // Default: group by Month (newest month first, newest date first within each month)
         const monthGroups = new Map<string, { title: string; data: Devotional[] }>();
         filteredDevotionals.forEach((d) => {
             const { key, label } = getMonthKeyAndLabel(d.date);
@@ -107,7 +119,13 @@ export default function ArchiveScreen({ navigation }: { navigation: any }) {
 
         return Array.from(monthGroups.entries())
             .sort((a, b) => b[0].localeCompare(a[0]))
-            .map(([, group]) => group);
+            .map(([, group]) => ({
+                title: group.title,
+                data: [...group.data].sort((a, b) => {
+                    if (a.date !== b.date) return b.date.localeCompare(a.date);
+                    return b.dayNumber - a.dayNumber;
+                }),
+            }));
     }, [filteredDevotionals, browseMode, seriesTitleById]);
 
     const isDevotionalCompleted = (d: Devotional): boolean => {
@@ -300,7 +318,10 @@ export default function ArchiveScreen({ navigation }: { navigation: any }) {
                     sections={sections}
                     keyExtractor={(item) => item.id}
                     showsVerticalScrollIndicator={false}
-                    contentContainerStyle={styles.listContent}
+                    contentContainerStyle={[
+                        styles.listContent,
+                        { paddingBottom: getFloatingTabBarBottomPadding(insets.bottom) },
+                    ]}
                     stickySectionHeadersEnabled={false}
                     renderSectionHeader={({ section: { title } }) => (
                         <View style={styles.sectionHeader}>
@@ -413,8 +434,9 @@ const styles = StyleSheet.create({
         ...GlossyShadows.card,
     },
     dayBadge: {
-        width: 40,
+        minWidth: 40,
         height: 40,
+        paddingHorizontal: 6,
         borderRadius: 20,
         borderWidth: 1,
         alignItems: 'center',

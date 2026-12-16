@@ -26,6 +26,7 @@ import {
     updateNotificationReminderTime,
 } from '../services/notifications';
 import { getLocalTimezone } from '../lib/date';
+import { getFloatingTabBarBottomPadding } from '../components/WhatsAppTabBar';
 
 const REMINDER_TIMES = ['06:00', '07:00', '08:00', '09:00', '20:00'];
 
@@ -182,7 +183,10 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={[
                     styles.scrollContent,
-                    { paddingTop: Math.max(insets.top + 20, 52) },
+                    {
+                        paddingTop: Math.max(insets.top + 20, 52),
+                        paddingBottom: getFloatingTabBarBottomPadding(insets.bottom),
+                    },
                 ]}
             >
                 {/* ─── Identity (Name & Profile Photo) ─── */}

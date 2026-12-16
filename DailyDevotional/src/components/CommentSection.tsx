@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
     View,
     Text,
@@ -41,6 +41,8 @@ const REPORT_REASONS = [
     'Needs pastoral attention',
 ];
 
+const COMMUNITY_LOAD_TIMEOUT_MS = 8000;
+
 export default function CommentSection({
     devotionalId,
     darkMode,
@@ -58,22 +60,61 @@ export default function CommentSection({
     const [replyingTo, setReplyingTo] = useState<CommunityComment | null>(null);
     const [reportingComment, setReportingComment] = useState<CommunityComment | null>(null);
 
+    const mountedRef = useRef(true);
+    const requestSeqRef = useRef(0);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
     const loadCommunity = useCallback(async () => {
-        if (!devotionalId) return;
+        if (!devotionalId) {
+            setIsLoading(false);
+            return;
+        }
+        const requestSeq = ++requestSeqRef.current;
         setIsLoading(true);
         setError(null);
+
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+            timeoutId = setTimeout(() => {
+                reject(new Error('Request timed out while loading community reflections.'));
+            }, COMMUNITY_LOAD_TIMEOUT_MS);
+        });
+
         try {
-            const [loadedComments, count] = await Promise.all([
-                fetchDevotionalComments(devotionalId),
-                fetchDevotionalCompletionCount(devotionalId),
+            const [loadedComments, count] = await Promise.race([
+                Promise.all([
+                    fetchDevotionalComments(devotionalId),
+                    fetchDevotionalCompletionCount(devotionalId),
+                ]),
+                timeoutPromise,
             ]);
+            if (!mountedRef.current || requestSeq !== requestSeqRef.current) return;
             setComments(loadedComments);
             setCompletionCount(count);
-        } catch (err) {
-            console.warn('Error loading community:', err);
-            setError('Unable to load community reflections right now.');
+        } catch (err: unknown) {
+            if (!mountedRef.current || requestSeq !== requestSeqRef.current) return;
+            const code =
+                typeof err === 'object' && err !== null && 'code' in err
+                    ? String((err as { code?: unknown }).code)
+                    : '';
+            if (code === 'permission-denied' || code === 'unauthenticated') {
+                setComments([]);
+                setError('Sign in with your church account to view and share community reflections.');
+            } else {
+                console.warn('Error loading community:', err);
+                setError('Unable to load community reflections right now.');
+            }
         } finally {
-            setIsLoading(false);
+            if (timeoutId) clearTimeout(timeoutId);
+            if (mountedRef.current && requestSeq === requestSeqRef.current) {
+                setIsLoading(false);
+            }
         }
     }, [devotionalId]);
 
@@ -371,74 +412,94 @@ export default function CommentSection({
                 )}
             </View>
 
-            {/* Input Composer */}
-            <View
-                style={[
-                    styles.composerCard,
-                    { backgroundColor: colors.surface, borderColor: colors.border },
-                ]}
-            >
-                {replyingTo && (
-                    <View style={[styles.replyBanner, { backgroundColor: colors.surfaceElevated }]}>
-                        <Text style={[styles.replyBannerText, { color: colors.textSecondary }]}>
-                            Replying to {replyingTo.authorName}
-                        </Text>
-                        <TouchableOpacity
-                            onPress={() => setReplyingTo(null)}
-                            accessibilityRole="button"
-                            accessibilityLabel="Cancel reply"
-                        >
-                            <Ionicons name="close-circle" size={18} color={colors.textTertiary} />
-                        </TouchableOpacity>
-                    </View>
-                )}
-                <TextInput
-                    style={[styles.input, { color: colors.text }]}
-                    value={newComment}
-                    onChangeText={setNewComment}
-                    placeholder={
-                        isGuest
-                            ? 'Sign in to share what today’s reading taught you…'
-                            : 'Share a reflection or word of encouragement…'
-                    }
-                    placeholderTextColor={colors.textTertiary}
-                    multiline
-                    maxLength={1000}
-                    accessibilityLabel="Write a community reflection"
-                />
-                <View style={styles.composerFooter}>
-                    <Text style={[styles.charCount, { color: colors.textTertiary }]}>
-                        {newComment.length}/1000
+            {/* Input Composer (or Sign In prompt for guests) */}
+            {isGuest || !user ? (
+                <View
+                    style={[
+                        styles.guestComposerCard,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
+                >
+                    <Text style={[styles.guestComposerText, { color: colors.textSecondary }]}>
+                        Join the conversation with your church family.
                     </Text>
                     <TouchableOpacity
-                        onPress={handlePost}
-                        disabled={!newComment.trim() || isSubmitting}
-                        style={[
-                            styles.postButton,
-                            {
-                                backgroundColor: newComment.trim()
-                                    ? colors.primary
-                                    : colors.surfaceElevated,
-                            },
-                        ]}
+                        onPress={() => onRequireSignIn?.()}
+                        style={[styles.guestSignInBtn, { backgroundColor: colors.primary }]}
                         accessibilityRole="button"
-                        accessibilityLabel="Post reflection"
+                        accessibilityLabel="Sign in to share"
                     >
-                        {isSubmitting ? (
-                            <ActivityIndicator size="small" color={colors.onPrimary} />
-                        ) : (
-                            <Text
-                                style={[
-                                    styles.postButtonText,
-                                    { color: newComment.trim() ? colors.onPrimary : colors.textTertiary },
-                                ]}
-                            >
-                                {replyingTo ? 'Post Reply' : 'Share Reflection'}
-                            </Text>
-                        )}
+                        <Ionicons name="log-in-outline" size={16} color={colors.onPrimary} />
+                        <Text style={[styles.guestSignInBtnText, { color: colors.onPrimary }]}>
+                            Sign in to share
+                        </Text>
                     </TouchableOpacity>
                 </View>
-            </View>
+            ) : (
+                <View
+                    style={[
+                        styles.composerCard,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
+                >
+                    {replyingTo && (
+                        <View style={[styles.replyBanner, { backgroundColor: colors.surfaceElevated }]}>
+                            <Text style={[styles.replyBannerText, { color: colors.textSecondary }]}>
+                                Replying to {replyingTo.authorName}
+                            </Text>
+                            <TouchableOpacity
+                                onPress={() => setReplyingTo(null)}
+                                accessibilityRole="button"
+                                accessibilityLabel="Cancel reply"
+                            >
+                                <Ionicons name="close-circle" size={18} color={colors.textTertiary} />
+                            </TouchableOpacity>
+                        </View>
+                    )}
+                    <TextInput
+                        style={[styles.input, { color: colors.text }]}
+                        value={newComment}
+                        onChangeText={setNewComment}
+                        placeholder="Share a reflection or word of encouragement…"
+                        placeholderTextColor={colors.textTertiary}
+                        multiline
+                        maxLength={1000}
+                        accessibilityLabel="Write a community reflection"
+                    />
+                    <View style={styles.composerFooter}>
+                        <Text style={[styles.charCount, { color: colors.textTertiary }]}>
+                            {newComment.length}/1000
+                        </Text>
+                        <TouchableOpacity
+                            onPress={handlePost}
+                            disabled={!newComment.trim() || isSubmitting}
+                            style={[
+                                styles.postButton,
+                                {
+                                    backgroundColor: newComment.trim()
+                                        ? colors.primary
+                                        : colors.surfaceElevated,
+                                },
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityLabel="Post reflection"
+                        >
+                            {isSubmitting ? (
+                                <ActivityIndicator size="small" color={colors.onPrimary} />
+                            ) : (
+                                <Text
+                                    style={[
+                                        styles.postButtonText,
+                                        { color: newComment.trim() ? colors.onPrimary : colors.textTertiary },
+                                    ]}
+                                >
+                                    {replyingTo ? 'Post Reply' : 'Share Reflection'}
+                                </Text>
+                            )}
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            )}
 
             {/* States & List */}
             {isLoading ? (
@@ -552,6 +613,34 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         padding: Spacing.md,
         marginBottom: Spacing.lg,
+    },
+    guestComposerCard: {
+        borderRadius: BorderRadius.md,
+        borderWidth: 1,
+        padding: Spacing.lg,
+        marginBottom: Spacing.lg,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: Spacing.md,
+    },
+    guestComposerText: {
+        flex: 1,
+        fontFamily: Typography.fontFamily.regular,
+        fontSize: Typography.sizes.caption,
+        lineHeight: Typography.lineHeights.caption,
+    },
+    guestSignInBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        minHeight: TouchTarget.minHeight,
+        paddingHorizontal: Spacing.lg,
+        borderRadius: BorderRadius.full,
+        gap: 6,
+    },
+    guestSignInBtnText: {
+        fontFamily: Typography.fontFamily.semiBold,
+        fontSize: Typography.sizes.caption,
     },
     replyBanner: {
         flexDirection: 'row',

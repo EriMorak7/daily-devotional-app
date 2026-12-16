@@ -2,12 +2,15 @@ import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Speech from 'expo-speech';
 import { Devotional } from '../types';
+import { formatTextForNaturalSpeech } from '../constants/ttsPronunciations';
 
-export type CloudTtsProvider = 'proxy' | 'openai' | 'elevenlabs' | 'google';
+export type CloudTtsProvider = 'proxy' | 'openai' | 'elevenlabs' | 'google' | 'gemini';
 
 export interface CloudTtsConfig {
     provider: CloudTtsProvider;
     voiceLabel: string;
+    fileExtension: 'mp3' | 'wav';
+    mimeType: 'audio/mpeg' | 'audio/wav';
 }
 
 const OPENAI_API_KEY = process.env.EXPO_PUBLIC_OPENAI_API_KEY?.trim() || '';
@@ -17,6 +20,9 @@ const OPENAI_VOICE = process.env.EXPO_PUBLIC_OPENAI_TTS_VOICE?.trim() || 'sage';
 const ELEVENLABS_API_KEY = process.env.EXPO_PUBLIC_ELEVENLABS_API_KEY?.trim() || '';
 const ELEVENLABS_VOICE_ID =
     process.env.EXPO_PUBLIC_ELEVENLABS_VOICE_ID?.trim() || 'JBFqnCBsd6RMkjVDRZzb';
+
+const GEMINI_API_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim() || '';
+const GEMINI_TTS_VOICE = process.env.EXPO_PUBLIC_GEMINI_TTS_VOICE?.trim() || 'Sulafat';
 
 const GOOGLE_TTS_API_KEY = process.env.EXPO_PUBLIC_GOOGLE_TTS_API_KEY?.trim() || '';
 const GOOGLE_TTS_VOICE =
@@ -29,16 +35,44 @@ const TTS_PROXY_URL = process.env.EXPO_PUBLIC_TTS_API_URL?.trim() || '';
  */
 export function getActiveCloudTtsConfig(): CloudTtsConfig | null {
     if (TTS_PROXY_URL) {
-        return { provider: 'proxy', voiceLabel: 'Cloud AI Voice' };
+        return {
+            provider: 'proxy',
+            voiceLabel: 'Cloud AI Voice',
+            fileExtension: 'mp3',
+            mimeType: 'audio/mpeg',
+        };
     }
     if (OPENAI_API_KEY) {
-        return { provider: 'openai', voiceLabel: `OpenAI AI (${OPENAI_VOICE})` };
+        return {
+            provider: 'openai',
+            voiceLabel: `OpenAI AI (${OPENAI_VOICE})`,
+            fileExtension: 'mp3',
+            mimeType: 'audio/mpeg',
+        };
     }
     if (ELEVENLABS_API_KEY) {
-        return { provider: 'elevenlabs', voiceLabel: 'ElevenLabs AI Voice' };
+        return {
+            provider: 'elevenlabs',
+            voiceLabel: 'ElevenLabs AI Voice',
+            fileExtension: 'mp3',
+            mimeType: 'audio/mpeg',
+        };
+    }
+    if (GEMINI_API_KEY || GOOGLE_TTS_API_KEY.startsWith('AQ.')) {
+        return {
+            provider: 'gemini',
+            voiceLabel: `Gemini AI (${GEMINI_TTS_VOICE})`,
+            fileExtension: 'wav',
+            mimeType: 'audio/wav',
+        };
     }
     if (GOOGLE_TTS_API_KEY) {
-        return { provider: 'google', voiceLabel: 'Google Neural AI Voice' };
+        return {
+            provider: 'google',
+            voiceLabel: 'Google Neural AI Voice',
+            fileExtension: 'mp3',
+            mimeType: 'audio/mpeg',
+        };
     }
     return null;
 }
@@ -78,7 +112,7 @@ export function buildDevotionalNarrationText(devotional: Devotional): string {
         parts.push(`Closing prayer. ${devotional.prayer.trim()}`);
     }
 
-    return parts.join('\n\n');
+    return formatTextForNaturalSpeech(parts.join('\n\n'));
 }
 
 function stableHash(input: string): string {
@@ -185,6 +219,42 @@ function decodeBase64ToBytes(base64: string): Uint8Array {
     return bytes;
 }
 
+function wrapPcmAsWav(pcmBytes: Uint8Array, sampleRate = 24000): Uint8Array {
+    // If bytes already carry a RIFF/WAV header, return as-is
+    if (
+        pcmBytes.byteLength >= 12 &&
+        pcmBytes[0] === 0x52 &&
+        pcmBytes[1] === 0x49 &&
+        pcmBytes[2] === 0x46 &&
+        pcmBytes[3] === 0x46
+    ) {
+        return pcmBytes;
+    }
+    const numChannels = 1;
+    const bitsPerSample = 16;
+    const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+    const blockAlign = (numChannels * bitsPerSample) / 8;
+    const dataSize = pcmBytes.byteLength;
+
+    const header = new ArrayBuffer(44);
+    const view = new DataView(header);
+    view.setUint32(0, 0x52494646, false); // "RIFF"
+    view.setUint32(4, 36 + dataSize, true);
+    view.setUint32(8, 0x57415645, false); // "WAVE"
+    view.setUint32(12, 0x666d7420, false); // "fmt "
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, byteRate, true);
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, bitsPerSample, true);
+    view.setUint32(36, 0x64617461, false); // "data"
+    view.setUint32(40, dataSize, true);
+
+    return concatUint8Arrays([new Uint8Array(header), pcmBytes]);
+}
+
 async function synthesizeChunkBytes(
     chunkText: string,
     devotionalId: string,
@@ -275,6 +345,60 @@ async function synthesizeChunkBytes(
         return new Uint8Array(await res.arrayBuffer());
     }
 
+    if (provider === 'gemini') {
+        const apiKey = GEMINI_API_KEY || GOOGLE_TTS_API_KEY;
+        const res = await fetch(
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent',
+            {
+                method: 'POST',
+                headers: {
+                    'x-goog-api-key': apiKey,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    contents: [
+                        {
+                            parts: [
+                                {
+                                    text: `Read the following Christian devotional aloud in a warm, clear, calm, unhurried pastoral voice. Articulate every word distinctly, pronounce biblical names and Scripture references naturally, and pause briefly at commas, periods, and paragraph breaks. Read only the text below without adding extra commentary:\n\n${chunkText}`,
+                                },
+                            ],
+                        },
+                    ],
+                    generationConfig: {
+                        responseModalities: ['AUDIO'],
+                        speechConfig: {
+                            voiceConfig: {
+                                prebuiltVoiceConfig: {
+                                    voiceName: GEMINI_TTS_VOICE,
+                                },
+                            },
+                        },
+                    },
+                }),
+            }
+        );
+        if (!res.ok) {
+            const errText = await res.text().catch(() => '');
+            throw new Error(`Gemini TTS error (${res.status}): ${errText.slice(0, 140)}`);
+        }
+        const json = (await res.json()) as {
+            candidates?: {
+                content?: {
+                    parts?: {
+                        inlineData?: { data?: string; mimeType?: string };
+                    }[];
+                };
+            }[];
+        };
+        const inlineData = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)
+            ?.inlineData;
+        if (!inlineData?.data) {
+            throw new Error('Gemini TTS returned empty audio.');
+        }
+        return decodeBase64ToBytes(inlineData.data);
+    }
+
     // Google Cloud Text-to-Speech
     const languageCode = GOOGLE_TTS_VOICE.split('-').slice(0, 2).join('-') || 'en-US';
     const res = await fetch(
@@ -333,7 +457,7 @@ export async function getOrGenerateCloudTtsUri(
         }
     } else {
         const ttsDir = new Directory(Paths.cache, 'devotional-tts');
-        const cachedFile = new File(ttsDir, `${cacheKey}.mp3`);
+        const cachedFile = new File(ttsDir, `${cacheKey}.${config.fileExtension}`);
         if (cachedFile.exists && cachedFile.size > 512) {
             return { uri: cachedFile.uri, voiceLabel: config.voiceLabel };
         }
@@ -342,7 +466,12 @@ export async function getOrGenerateCloudTtsUri(
     let pending = inFlightCache.get(cacheKey);
     if (!pending) {
         pending = (async () => {
-            const maxChars = config.provider === 'google' ? 3800 : 3900;
+            const maxChars =
+                config.provider === 'gemini'
+                    ? 2400
+                    : config.provider === 'google'
+                        ? 3800
+                        : 3900;
             const chunks = splitTextForTts(fullText, maxChars);
             const byteChunks: Uint8Array[] = [];
 
@@ -351,14 +480,16 @@ export async function getOrGenerateCloudTtsUri(
                 byteChunks.push(bytes);
             }
 
-            const merged = concatUint8Arrays(byteChunks);
+            const rawMerged = concatUint8Arrays(byteChunks);
+            const merged =
+                config.provider === 'gemini' ? wrapPcmAsWav(rawMerged, 24000) : rawMerged;
 
             if (Platform.OS === 'web') {
                 const blobBuffer = merged.buffer.slice(
                     merged.byteOffset,
                     merged.byteOffset + merged.byteLength
                 ) as ArrayBuffer;
-                const url = URL.createObjectURL(new Blob([blobBuffer], { type: 'audio/mpeg' }));
+                const url = URL.createObjectURL(new Blob([blobBuffer], { type: config.mimeType }));
                 webBlobCache.set(cacheKey, url);
                 return url;
             }
@@ -367,7 +498,7 @@ export async function getOrGenerateCloudTtsUri(
             if (!ttsDir.exists) {
                 ttsDir.create({ idempotent: true, intermediates: true });
             }
-            const targetFile = new File(ttsDir, `${cacheKey}.mp3`);
+            const targetFile = new File(ttsDir, `${cacheKey}.${config.fileExtension}`);
             await targetFile.write(merged);
             return targetFile.uri;
         })();

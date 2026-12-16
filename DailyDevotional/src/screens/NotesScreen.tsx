@@ -19,6 +19,7 @@ import { HighlightColor, Note, scaleFont } from '../types';
 import { formatShortDate } from '../lib/date';
 import { EmptyState } from '../components/StateViews';
 import NoteEditor from '../components/NoteEditor';
+import { getFloatingTabBarBottomPadding } from '../components/WhatsAppTabBar';
 
 const HIGHLIGHT_BG: Record<HighlightColor, { light: string; dark: string }> = {
     yellow: { light: Colors.light.highlightYellow, dark: Colors.dark.highlightYellow },
@@ -243,7 +244,10 @@ export default function NotesScreen({ navigation }: { navigation: any }) {
 
             <ScrollView
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={styles.scrollContent}
+                contentContainerStyle={[
+                    styles.scrollContent,
+                    { paddingBottom: getFloatingTabBarBottomPadding(insets.bottom) },
+                ]}
             >
                 {!hasAnyEntries ? (
                     <EmptyState

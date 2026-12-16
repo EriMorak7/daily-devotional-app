@@ -19,6 +19,7 @@ import {
     getOrGenerateCloudTtsUri,
     pickBestDeviceEnglishVoice,
 } from '../services/tts';
+import { formatTextForNaturalSpeech } from '../constants/ttsPronunciations';
 
 interface AudioPlayerProps {
     devotional: Devotional;
@@ -68,7 +69,9 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
         const chunks: { label: string; text: string }[] = [
             {
                 label: 'Title & Scripture',
-                text: `${devotional.title}. Scripture reading from ${devotional.scriptureReference}. ${devotional.scriptureText}`,
+                text: formatTextForNaturalSpeech(
+                    `${devotional.title}. Scripture reading from ${devotional.scriptureReference}. ${devotional.scriptureText}`
+                ),
             },
         ];
         const paragraphs = devotional.body
@@ -78,13 +81,13 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
         paragraphs.forEach((p, idx) => {
             chunks.push({
                 label: `Reading (${idx + 1}/${paragraphs.length})`,
-                text: p,
+                text: formatTextForNaturalSpeech(p),
             });
         });
         if (devotional.prayer) {
             chunks.push({
                 label: 'Closing Prayer',
-                text: `Closing prayer. ${devotional.prayer}`,
+                text: formatTextForNaturalSpeech(`Closing prayer. ${devotional.prayer}`),
             });
         }
         return chunks;
@@ -342,7 +345,7 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
         if (ttsState === 'playing' || ttsState === 'paused') {
             return speechChunks[ttsChunkIndex]?.label || 'Reading aloud';
         }
-        return 'Device voice · Add AI audio in Admin for studio voice';
+        return 'Device voice';
     }, [
         errorMessage,
         isGeneratingCloudTts,
@@ -426,7 +429,7 @@ export default function AudioPlayer({ devotional, darkMode, compact = false }: A
                             styles.subtitleText,
                             { color: effectiveState === 'error' ? colors.error : colors.textSecondary },
                         ]}
-                        numberOfLines={1}
+                        numberOfLines={2}
                     >
                         {statusSubtitle}
                     </Text>
@@ -503,6 +506,7 @@ const styles = StyleSheet.create({
         gap: Spacing.sm,
     },
     titleText: {
+        flexShrink: 1,
         fontFamily: Typography.fontFamily.semiBold,
         fontSize: Typography.sizes.caption,
     },

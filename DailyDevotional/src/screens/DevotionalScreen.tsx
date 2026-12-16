@@ -322,14 +322,16 @@ export default function DevotionalScreen({ route, navigation }: { route: any; na
             >
                 <TouchableOpacity
                     onPress={() => navigation.goBack()}
-                    style={styles.iconActionBtn}
+                    style={styles.iosBackBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityRole="button"
                     accessibilityLabel="Go back"
                 >
-                    <Ionicons name="arrow-back" size={22} color={colors.text} />
+                    <Ionicons name="chevron-back" size={24} color={colors.primary} />
+                    <Text style={[styles.iosBackLabel, { color: colors.primary }]}>Back</Text>
                 </TouchableOpacity>
 
-                <Text style={[styles.topBarEyebrow, { color: colors.textSecondary }]}>
+                <Text style={[styles.topBarEyebrow, { color: colors.textSecondary }]} numberOfLines={1}>
                     DAY {devotional.dayNumber}
                 </Text>
 
@@ -894,19 +896,32 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'space-between',
         paddingBottom: Spacing.sm,
-        paddingHorizontal: Spacing.lg,
-        borderBottomWidth: 1,
+        paddingHorizontal: Spacing.md,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+    },
+    iosBackBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        minHeight: TouchTarget.minHeight,
+        paddingRight: Spacing.xs,
+    },
+    iosBackLabel: {
+        fontFamily: Typography.fontFamily.medium,
+        fontSize: Typography.sizes.body,
+        marginLeft: -2,
     },
     iconActionBtn: {
-        minWidth: TouchTarget.minWidth,
+        minWidth: 38,
         minHeight: TouchTarget.minHeight,
         alignItems: 'center',
         justifyContent: 'center',
     },
     topBarEyebrow: {
+        flex: 1,
+        textAlign: 'center',
         fontFamily: Typography.fontFamily.semiBold,
         fontSize: Typography.sizes.caption,
-        letterSpacing: 1.2,
+        letterSpacing: 1.1,
     },
     topBarRight: {
         flexDirection: 'row',

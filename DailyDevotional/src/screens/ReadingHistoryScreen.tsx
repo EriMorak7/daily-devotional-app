@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
     View,
     Text,
@@ -18,6 +18,8 @@ import {
     formatShortDate,
     getCurrentWeekDays,
     getMonthCalendarGrid,
+    isValidDateKey,
+    parseLocalDateKey,
     toLocalDateKey,
 } from '../lib/date';
 
@@ -31,11 +33,33 @@ export default function ReadingHistoryScreen({ navigation }: { navigation: any }
     const notes = useNotesStore((s) => s.notes);
 
     const colors = darkMode ? Colors.dark : Colors.light;
-    const now = new Date();
-    const [calendarYear, setCalendarYear] = useState(now.getFullYear());
-    const [calendarMonth, setCalendarMonth] = useState(now.getMonth());
-
     const todayKey = toLocalDateKey();
+
+    const sortedHistory = useMemo(() => {
+        return Object.values(completions).sort((a, b) => b.date.localeCompare(a.date));
+    }, [completions]);
+
+    const initialTargetDate = useMemo(() => {
+        const latestCompletionDate = sortedHistory[0]?.date;
+        if (latestCompletionDate && isValidDateKey(latestCompletionDate)) {
+            return latestCompletionDate > todayKey ? latestCompletionDate : todayKey;
+        }
+        return todayKey;
+    }, [sortedHistory, todayKey]);
+
+    const [calendarCursor, setCalendarCursor] = useState<{ year: number; monthIndex: number }>(() => {
+        const dt = parseLocalDateKey(initialTargetDate);
+        return { year: dt.getFullYear(), monthIndex: dt.getMonth() };
+    });
+    const hasManualMonthNavRef = useRef(false);
+
+    useEffect(() => {
+        if (hasManualMonthNavRef.current) return;
+        const dt = parseLocalDateKey(initialTargetDate);
+        setCalendarCursor({ year: dt.getFullYear(), monthIndex: dt.getMonth() });
+    }, [initialTargetDate]);
+
+    const { year: calendarYear, monthIndex: calendarMonth } = calendarCursor;
     const weekDays = useMemo(() => getCurrentWeekDays(todayKey), [todayKey]);
 
     const currentStreak = user?.progress?.currentStreak ?? user?.streak ?? 0;
@@ -64,26 +88,22 @@ export default function ReadingHistoryScreen({ navigation }: { navigation: any }
         return notes.filter((n) => n.devotionalDate && weekSet.has(n.devotionalDate)).length;
     }, [weekDays, notes]);
 
-    const sortedHistory = useMemo(() => {
-        return Object.values(completions).sort((a, b) => b.date.localeCompare(a.date));
-    }, [completions]);
-
     const handlePreviousMonth = () => {
-        if (calendarMonth === 0) {
-            setCalendarYear((y) => y - 1);
-            setCalendarMonth(11);
-        } else {
-            setCalendarMonth((m) => m - 1);
-        }
+        hasManualMonthNavRef.current = true;
+        setCalendarCursor((prev) =>
+            prev.monthIndex === 0
+                ? { year: prev.year - 1, monthIndex: 11 }
+                : { year: prev.year, monthIndex: prev.monthIndex - 1 }
+        );
     };
 
     const handleNextMonth = () => {
-        if (calendarMonth === 11) {
-            setCalendarYear((y) => y + 1);
-            setCalendarMonth(0);
-        } else {
-            setCalendarMonth((m) => m + 1);
-        }
+        hasManualMonthNavRef.current = true;
+        setCalendarCursor((prev) =>
+            prev.monthIndex === 11
+                ? { year: prev.year + 1, monthIndex: 0 }
+                : { year: prev.year, monthIndex: prev.monthIndex + 1 }
+        );
     };
 
     const openCompletedDevotional = (devotionalId: string) => {
@@ -112,13 +132,15 @@ export default function ReadingHistoryScreen({ navigation }: { navigation: any }
                 <TouchableOpacity
                     onPress={() => navigation.goBack()}
                     style={styles.backBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityRole="button"
                     accessibilityLabel="Go back"
                 >
-                    <Ionicons name="arrow-back" size={22} color={colors.text} />
+                    <Ionicons name="chevron-back" size={24} color={colors.primary} />
+                    <Text style={[styles.iosBackLabel, { color: colors.primary }]}>Back</Text>
                 </TouchableOpacity>
                 <Text style={[styles.topBarTitle, { color: colors.text }]}>Reading History</Text>
-                <View style={{ width: 44 }} />
+                <View style={{ width: 64 }} />
             </View>
 
             <ScrollView
@@ -412,15 +434,20 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: Spacing.lg,
+        paddingHorizontal: Spacing.md,
         paddingBottom: Spacing.sm,
-        borderBottomWidth: 1,
+        borderBottomWidth: StyleSheet.hairlineWidth,
     },
     backBtn: {
-        minWidth: TouchTarget.minWidth,
-        minHeight: TouchTarget.minHeight,
+        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
+        minWidth: 64,
+        minHeight: TouchTarget.minHeight,
+    },
+    iosBackLabel: {
+        fontFamily: Typography.fontFamily.medium,
+        fontSize: Typography.sizes.body,
+        marginLeft: -2,
     },
     topBarTitle: {
         fontFamily: Typography.fontFamily.serifSemiBold,

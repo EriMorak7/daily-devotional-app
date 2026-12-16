@@ -120,6 +120,44 @@ function resolveTodaysDevotional(
     };
 }
 
+/**
+ * Assigns contiguous 1-based sequential day numbers within each series (or standalone group)
+ * ordered chronologically (`date ASC`, tie-breaking by raw `dayNumber ASC` then `createdAt ASC`),
+ * and returns the full list sorted chronologically so Previous/Next navigation steps cleanly.
+ */
+function assignSequentialSeriesDays(items: Devotional[]): Devotional[] {
+    const groups = new Map<string, Devotional[]>();
+    for (const item of items) {
+        const key = item.seriesId || '__standalone__';
+        const arr = groups.get(key);
+        if (arr) {
+            arr.push(item);
+        } else {
+            groups.set(key, [item]);
+        }
+    }
+
+    const renumbered = new Map<string, Devotional>();
+    groups.forEach((groupItems) => {
+        const ordered = [...groupItems].sort((a, b) => {
+            if (a.date !== b.date) return a.date.localeCompare(b.date);
+            if (a.dayNumber !== b.dayNumber) return a.dayNumber - b.dayNumber;
+            return a.createdAt.localeCompare(b.createdAt);
+        });
+        ordered.forEach((d, idx) => {
+            const seqDay = idx + 1;
+            renumbered.set(d.id, { ...d, dayNumber: seqDay, day: seqDay });
+        });
+    });
+
+    return items
+        .map((d) => renumbered.get(d.id) || d)
+        .sort((a, b) => {
+            if (a.date !== b.date) return a.date.localeCompare(b.date);
+            return a.dayNumber - b.dayNumber;
+        });
+}
+
 export const useDevotionalStore = create<DevotionalState>((set, get) => ({
     config: { activeSeriesId: null, churchName: 'Sufficient Grace' },
     seriesList: [],
@@ -157,19 +195,23 @@ export const useDevotionalStore = create<DevotionalState>((set, get) => ({
                         cached.seriesList.find((s) => s.status === 'active') ||
                         cached.seriesList[0] ||
                         null;
-                    const { todayDevotional, calculatedDay } = resolveTodaysDevotional(
+                    const cachedSequential = assignSequentialSeriesDays(cached.devotionals);
+                    const { todayDevotional: rawToday, calculatedDay } = resolveTodaysDevotional(
                         cached.devotionals,
                         activeSeries,
                         localTodayKey
                     );
+                    const todayDevotional =
+                        (rawToday && cachedSequential.find((d) => d.id === rawToday.id)) ||
+                        rawToday;
                     set({
                         config: cached.config,
                         seriesList: cached.seriesList,
                         activeSeries,
-                        devotionals: cached.devotionals,
+                        devotionals: cachedSequential,
                         todayDevotional,
                         currentDevotional: get().currentDevotional || todayDevotional,
-                        calculatedSeriesDay: calculatedDay,
+                        calculatedSeriesDay: todayDevotional ? todayDevotional.dayNumber : calculatedDay,
                         isOfflineCache: true,
                     });
                 }
@@ -249,25 +291,30 @@ export const useDevotionalStore = create<DevotionalState>((set, get) => ({
                     return a.date.localeCompare(b.date);
                 });
 
-            const { todayDevotional, calculatedDay } = resolveTodaysDevotional(
+            const { todayDevotional: rawToday, calculatedDay } = resolveTodaysDevotional(
                 normalized,
                 activeSeries,
                 localTodayKey
             );
 
+            const sequentialDevotionals = assignSequentialSeriesDays(normalized);
+            const todayDevotional =
+                (rawToday && sequentialDevotionals.find((d) => d.id === rawToday.id)) ||
+                rawToday;
+
             const previousCurrent = get().currentDevotional;
             const refreshedCurrent = previousCurrent
-                ? normalized.find((d) => d.id === previousCurrent.id) || todayDevotional
+                ? sequentialDevotionals.find((d) => d.id === previousCurrent.id) || todayDevotional
                 : todayDevotional;
 
             set({
                 config,
                 seriesList,
                 activeSeries,
-                devotionals: normalized,
+                devotionals: sequentialDevotionals,
                 todayDevotional,
                 currentDevotional: refreshedCurrent,
-                calculatedSeriesDay: calculatedDay,
+                calculatedSeriesDay: todayDevotional ? todayDevotional.dayNumber : calculatedDay,
                 isLoading: false,
                 isRefreshing: false,
                 isOfflineCache: false,
@@ -279,7 +326,7 @@ export const useDevotionalStore = create<DevotionalState>((set, get) => ({
             const cachePayload: CachedDevotionalPayload = {
                 config,
                 seriesList,
-                devotionals: normalized,
+                devotionals: sequentialDevotionals,
                 cachedAt: new Date().toISOString(),
             };
             await AsyncStorage.setItem(DEVOTIONALS_CACHE_KEY, JSON.stringify(cachePayload));

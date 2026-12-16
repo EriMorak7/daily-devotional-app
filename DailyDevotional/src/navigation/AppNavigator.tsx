@@ -9,12 +9,12 @@ import {
 import * as Notifications from 'expo-notifications';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { Ionicons } from '@expo/vector-icons';
 import { useSettingsStore } from '../store/settingsStore';
 import { useAuthStore } from '../store/authStore';
 import { useDevotionalStore } from '../store/devotionalStore';
-import { Colors, Typography } from '../constants/theme';
+import { Colors } from '../constants/theme';
 import { Devotional } from '../types';
+import WhatsAppTabBar from '../components/WhatsAppTabBar';
 
 // Screens
 import HomeScreen from '../screens/HomeScreen';
@@ -48,54 +48,13 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 function MainTabs() {
-    const darkMode = useSettingsStore((s) => s.darkMode);
-    const colors = darkMode ? Colors.dark : Colors.light;
-
     return (
         <Tab.Navigator
-            screenOptions={({ route }) => ({
+            tabBar={(props) => <WhatsAppTabBar {...props} />}
+            screenOptions={{
                 headerShown: false,
-                tabBarStyle: {
-                    backgroundColor: colors.tabBar,
-                    borderTopColor: colors.borderHighlight,
-                    borderTopWidth: 1.5,
-                    paddingBottom: 10,
-                    paddingTop: 8,
-                    height: 68,
-                    shadowColor: '#000000',
-                    shadowOffset: { width: 0, height: -6 },
-                    shadowOpacity: darkMode ? 0.45 : 0.08,
-                    shadowRadius: 16,
-                    elevation: 10,
-                },
-                tabBarActiveTintColor: colors.primary,
-                tabBarInactiveTintColor: colors.textTertiary,
-                tabBarLabelStyle: {
-                    fontFamily: Typography.fontFamily.medium,
-                    fontSize: 11,
-                    marginTop: 2,
-                },
-                tabBarIcon: ({ focused, color }) => {
-                    let iconName: keyof typeof Ionicons.glyphMap = 'sunny-outline';
-
-                    switch (route.name) {
-                        case 'Today':
-                            iconName = focused ? 'sunny' : 'sunny-outline';
-                            break;
-                        case 'Archive':
-                            iconName = focused ? 'library' : 'library-outline';
-                            break;
-                        case 'Journal':
-                            iconName = focused ? 'book' : 'book-outline';
-                            break;
-                        case 'Profile':
-                            iconName = focused ? 'person' : 'person-outline';
-                            break;
-                    }
-
-                    return <Ionicons name={iconName} size={21} color={color} />;
-                },
-            })}
+                tabBarHideOnKeyboard: true,
+            }}
         >
             <Tab.Screen
                 name="Today"
@@ -213,12 +172,20 @@ export default function AppNavigator() {
                         <Stack.Screen
                             name="Devotional"
                             component={DevotionalScreen}
-                            options={{ animation: 'slide_from_right' }}
+                            options={{
+                                animation: 'ios_from_right',
+                                gestureEnabled: true,
+                                fullScreenGestureEnabled: true,
+                            }}
                         />
                         <Stack.Screen
                             name="ReadingHistory"
                             component={ReadingHistoryScreen}
-                            options={{ animation: 'slide_from_right' }}
+                            options={{
+                                animation: 'ios_from_right',
+                                gestureEnabled: true,
+                                fullScreenGestureEnabled: true,
+                            }}
                         />
                     </>
                 )}

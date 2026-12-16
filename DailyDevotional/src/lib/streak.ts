@@ -156,14 +156,17 @@ export function applyCompletionToProgress(
 }
 
 /**
- * Evaluates whether the user missed yesterday (had prior completions, none yesterday or today),
- * used to show gentle, non-shaming encouragement ("Missed yesterday? That's okay. Start again today.").
+ * Evaluates whether the user had an earlier streak/completion and missed yesterday
+ * (no completion yesterday or today), used to show gentle encouragement only to returning
+ * readers who broke a streak — never to brand-new users.
  */
 export function didMissYesterday(
     progress: UserProgress | undefined,
     todayKey: string = toLocalDateKey()
 ): boolean {
-    if (!progress?.lastCompletedDate || !isValidDateKey(progress.lastCompletedDate)) return false;
+    if (!progress || progress.totalCompleted <= 0 || progress.longestStreak <= 0) return false;
+    if (progress.currentStreak > 0) return false;
+    if (!progress.lastCompletedDate || !isValidDateKey(progress.lastCompletedDate)) return false;
     const diff = daysBetweenDateKeys(progress.lastCompletedDate, todayKey);
     return diff > 1;
 }

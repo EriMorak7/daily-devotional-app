@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, ActivityIndicator, StyleSheet, AccessibilityInfo } from 'react-native';
 import {
     useFonts,
@@ -21,6 +21,7 @@ import { Colors } from './src/constants/theme';
 import { useSettingsStore } from './src/store/settingsStore';
 import { setupAuthListener } from './src/services/auth';
 import { initializeNotifications } from './src/services/notifications';
+import WelcomeOverlay from './src/components/WelcomeOverlay';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -40,6 +41,8 @@ export default function App() {
     const hydrateSettings = useSettingsStore((s) => s.hydrate);
     const setReducedMotion = useSettingsStore((s) => s.setReducedMotion);
     const darkMode = useSettingsStore((s) => s.darkMode);
+    const reducedMotion = useSettingsStore((s) => s.reducedMotion);
+    const [showWelcome, setShowWelcome] = useState(true);
 
     useEffect(() => {
         void hydrateSettings();
@@ -80,6 +83,13 @@ export default function App() {
         <SafeAreaProvider>
             <View style={[styles.container, { backgroundColor: colors.background }]} onLayout={onLayoutRootView}>
                 <AppNavigator />
+                {showWelcome && (
+                    <WelcomeOverlay
+                        darkMode={darkMode}
+                        reducedMotion={reducedMotion}
+                        onFinish={() => setShowWelcome(false)}
+                    />
+                )}
             </View>
         </SafeAreaProvider>
     );

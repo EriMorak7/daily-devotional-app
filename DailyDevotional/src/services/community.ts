@@ -99,7 +99,14 @@ export async function fetchDevotionalComments(
             list.push(normalizeCommunityComment(docSnap.id, devotionalId, docSnap.data()));
         });
         return list;
-    } catch {
+    } catch (err: unknown) {
+        const code =
+            typeof err === 'object' && err !== null && 'code' in err
+                ? String((err as { code?: unknown }).code)
+                : '';
+        if (code === 'permission-denied' || code === 'unauthenticated') {
+            throw err;
+        }
         // Fallback if composite index is still building
         const snap = await getDocs(query(commentsRef, limit(maxItems)));
         const list: CommunityComment[] = [];

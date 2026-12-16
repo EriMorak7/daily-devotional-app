@@ -103,10 +103,10 @@ export default function AuthScreen() {
                             <Ionicons name="sunny-outline" size={28} color={colors.primary} />
                         </View>
                         <Text style={[styles.eyebrow, { color: colors.primary }]}>
-                            CHURCH DAILY DEVOTIONAL
+                            WELCOME TO
                         </Text>
                         <Text style={[styles.title, { color: colors.text }]}>
-                            A Quiet Moment in the Word
+                            Sufficient Grace
                         </Text>
                         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
                             Read Scripture, reflect in your personal journal, and walk in faith with your church community.

@@ -31,6 +31,7 @@ import {
     syncNotificationSchedules,
 } from '../services/notifications';
 import { DevotionalSkeleton, EmptyState, ErrorState } from '../components/StateViews';
+import { getFloatingTabBarBottomPadding } from '../components/WhatsAppTabBar';
 
 export default function HomeScreen({ navigation }: { navigation: any }) {
     const insets = useSafeAreaInsets();
@@ -131,7 +132,16 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
     const weekDays = useMemo(() => getCurrentWeekDays(todayKey), [todayKey]);
     const completedToday = Boolean(completions[todayKey]);
     const currentStreak = user?.progress?.currentStreak ?? user?.streak ?? 0;
-    const missedYesterday = didMissYesterday(user?.progress, todayKey) && !completedToday;
+    const totalCompleted = Math.max(
+        user?.progress?.totalCompleted ?? 0,
+        Object.keys(completions).length
+    );
+    const hasNeverCompleted =
+        totalCompleted === 0 && !user?.progress?.lastCompletedDate;
+    const missedYesterday =
+        !hasNeverCompleted &&
+        didMissYesterday(user?.progress, todayKey) &&
+        !completedToday;
 
     const todaysSavedReflection = useMemo(() => {
         if (!todayDevotional) return undefined;
@@ -166,7 +176,10 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={[
                     styles.scrollContent,
-                    { paddingTop: Math.max(insets.top + 16, 48) },
+                    {
+                        paddingTop: Math.max(insets.top + 16, 48),
+                        paddingBottom: getFloatingTabBarBottomPadding(insets.bottom),
+                    },
                 ]}
                 refreshControl={
                     <RefreshControl
@@ -408,7 +421,9 @@ export default function HomeScreen({ navigation }: { navigation: any }) {
 
                             <View style={[styles.streakSummaryRow, { borderTopColor: colors.divider }]}>
                                 <Text style={[styles.streakSummaryText, { color: colors.text, fontSize: scaledCaption }]}>
-                                    🔥 {currentStreak} day streak
+                                    {hasNeverCompleted
+                                        ? 'Your journey starts today'
+                                        : `🔥 ${currentStreak} day streak`}
                                 </Text>
                                 <Text style={[styles.weekRecapMeta, { color: colors.textSecondary }]}>
                                     {weeklySummary.completedCount} read · {weeklySummary.reflectionsCount} reflection
@@ -571,7 +586,7 @@ const styles = StyleSheet.create({
     },
     scrollContent: {
         paddingHorizontal: Spacing.xl,
-        paddingBottom: Spacing.xxxl,
+        paddingBottom: 120,
     },
     greetingSection: {
         marginBottom: Spacing.xl,

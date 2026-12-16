@@ -30,6 +30,7 @@ import {
     loadAdminTtsSettings,
     saveAdminTtsSettings,
     OPENAI_VOICES,
+    GEMINI_VOICES,
     type AdminTtsProvider,
     type AdminTtsSettings,
 } from '../services/cloudTts';
@@ -994,15 +995,18 @@ export default function Devotionals() {
                                                 const defaultVoice =
                                                     provider === 'openai'
                                                         ? 'sage'
-                                                        : provider === 'elevenlabs'
-                                                            ? 'JBFqnCBsd6RMkjVDRZzb'
-                                                            : 'en-US-Neural2-J';
+                                                        : provider === 'gemini'
+                                                            ? 'Sulafat'
+                                                            : provider === 'elevenlabs'
+                                                                ? 'JBFqnCBsd6RMkjVDRZzb'
+                                                                : 'en-US-Neural2-J';
                                                 const next = { ...ttsSettings, provider, voice: defaultVoice };
                                                 setTtsSettings(next);
                                                 saveAdminTtsSettings(next);
                                             }}
                                         >
                                             <option value="openai">OpenAI TTS (gpt-4o-mini-tts)</option>
+                                            <option value="gemini">Gemini AI TTS (Google AI Studio)</option>
                                             <option value="elevenlabs">ElevenLabs TTS</option>
                                             <option value="google">Google Cloud Neural2 TTS</option>
                                         </select>
@@ -1017,7 +1021,7 @@ export default function Devotionals() {
                                             }}
                                             placeholder={`Paste ${ttsSettings.provider.toUpperCase()} API key`}
                                         />
-                                        {ttsSettings.provider === 'openai' ? (
+                                        {ttsSettings.provider === 'openai' || ttsSettings.provider === 'gemini' ? (
                                             <select
                                                 className="form-control"
                                                 value={ttsSettings.voice}
@@ -1027,7 +1031,10 @@ export default function Devotionals() {
                                                     saveAdminTtsSettings(next);
                                                 }}
                                             >
-                                                {OPENAI_VOICES.map((v) => (
+                                                {(ttsSettings.provider === 'gemini'
+                                                    ? GEMINI_VOICES
+                                                    : OPENAI_VOICES
+                                                ).map((v) => (
                                                     <option key={v.id} value={v.id}>
                                                         {v.label}
                                                     </option>
